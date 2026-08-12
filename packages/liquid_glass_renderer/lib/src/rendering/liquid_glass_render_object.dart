@@ -35,6 +35,10 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
 
   Matrix4 get matteTransform;
 
+  /// Maps this layer's logical coordinate space into the global logical space
+  /// used by `FlutterFragCoord` after applying the device-pixel ratio.
+  Matrix4 get shaderCoordinateTransform => Matrix4.identity();
+
   late GeometryRenderLink _link;
   GeometryRenderLink get link => _link;
   set link(GeometryRenderLink value) {
@@ -88,21 +92,20 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
   bool get alwaysNeedsCompositing =>
       _geometryImage != null && settings.effectiveThickness > 0;
 
-  /// Pre-rendered geometry texture in screen space
+  /// Pre-rendered geometry texture in layer-local physical pixels.
   ui.Image? _geometryImage;
 
-  /// The bounding box of the geometry matte in the coordinate space of the
-  /// shader
+  /// Layer-local logical bounds represented by [_geometryImage].
   Rect _geometryMatteBounds = Rect.zero;
 
-  /// The pre-rendered geometry texture in screen space.
+  /// The pre-rendered geometry texture in layer-local physical pixels.
   ///
   /// Exposed for subclasses that render additional passes (such as the separate
   /// specular layer) from the same geometry texture.
   @protected
   ui.Image? get geometryImage => _geometryImage;
 
-  /// The bounding box of the geometry matte in screen space.
+  /// The bounding box of the geometry matte in layer-local logical pixels.
   ///
   /// Exposed for subclasses that need to map the geometry texture into their
   /// own coordinate space.
@@ -276,15 +279,18 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
       );
     } else {
       if (_geometryImage case final geometryImage?) {
+        final coordinateImage = syncCoordinateMapping();
         renderShader
           ..setFloatUniforms(initialIndex: 2, (value) {
             value
               ..setOffset(_geometryMatteBounds.topLeft * devicePixelRatio)
               ..setSize(_geometryMatteBounds.size * devicePixelRatio);
           })
-          ..setImageSampler(1, geometryImage);
+          ..setImageSampler(1, geometryImage)
+          ..setImageSampler(2, coordinateImage);
         _shaderInputSnapshot = _ShaderInputSnapshot(
           geometryImage: geometryImage,
+          coordinateImage: coordinateImage,
           matteBounds: _geometryMatteBounds,
           devicePixelRatio: devicePixelRatio,
           settingsRevision: _shaderSettingsRevision,
@@ -314,10 +320,55 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
     Rect boundingBox,
   );
 
-  /// True once geometry has been encoded, so ancestor motion can stay on the
-  /// compositor without crossing this layer's repaint boundary.
+  /// Updates the live global-physical-to-matte-physical affine mapping.
+  ///
+  /// A sampler is required here because Flutter snapshots scalar uniforms
+  /// when creating an ImageFilter. Keeping the image wrapper stable lets
+  /// ancestor affine motion remain compositor-only.
   @protected
-  bool get hasReusableGeometry => _geometryImage != null;
+  ui.Image syncCoordinateMapping() {
+    final renderer = _gpuGeometryRenderer;
+    if (renderer == null) {
+      throw StateError(
+        'Flutter GPU is required for LiquidGlass. Enable it in the platform '
+        'manifest or with --enable-flutter-gpu.',
+      );
+    }
+
+    final globalToMatte = Matrix4.inverted(shaderCoordinateTransform);
+    final inverseOrigin = MatrixUtils.transformPoint(
+      globalToMatte,
+      Offset.zero,
+    );
+    final inverseX = MatrixUtils.transformPoint(
+      globalToMatte,
+      const Offset(1, 0),
+    );
+    final inverseY = MatrixUtils.transformPoint(
+      globalToMatte,
+      const Offset(0, 1),
+    );
+    final inverseAxisX = inverseX - inverseOrigin;
+    final inverseAxisY = inverseY - inverseOrigin;
+    renderer.updateCoordinateMapping(
+      basisXX: inverseAxisX.dx,
+      basisYX: inverseAxisY.dx,
+      basisXY: inverseAxisX.dy,
+      basisYY: inverseAxisY.dy,
+      originX: inverseOrigin.dx * devicePixelRatio,
+      originY: inverseOrigin.dy * devicePixelRatio,
+    );
+    final image = renderer.coordinateImage;
+    if (image == null) {
+      throw StateError('LiquidGlass coordinate mapping texture is missing.');
+    }
+    return image;
+  }
+
+  /// True once the matte and its live coordinate sampler exist.
+  @protected
+  bool get hasLiveCoordinateMapping =>
+      _geometryImage != null && _gpuGeometryRenderer?.coordinateImage != null;
 
   /// Drops native backdrop-filter state while this sample is idle.
   @protected
@@ -428,11 +479,21 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
       // unrelated standalone glass widgets together.
       _shapeData.clear();
       var numShapes = 0;
+      assert(
+        geometries.fold<int>(
+              0,
+              (count, geometry) => count + geometry.$2.shapes.length,
+            ) <=
+            LiquidGlassLayer.maxShapesPerLayer,
+        'LiquidGlass supports at most '
+        '${LiquidGlassLayer.maxShapesPerLayer} shapes per LiquidGlassLayer, '
+        'including standalone shapes and every blend group.',
+      );
 
       for (final (_, geometry, geometryToLayer) in geometries) {
         var firstInGroup = true;
         for (final shape in geometry.shapes) {
-          if (numShapes >= 16) break; // MAX_SHAPES limit
+          if (numShapes >= LiquidGlassLayer.maxShapesPerLayer) break;
 
           final shapeToGeometry = shape.shapeToGeometry ?? _identity;
           final shapeOriginInGeometry = MatrixUtils.transformPoint(
@@ -570,12 +631,14 @@ abstract class LiquidGlassRenderObject extends RenderProxyBox {
 class _ShaderInputSnapshot {
   const _ShaderInputSnapshot({
     required this.geometryImage,
+    required this.coordinateImage,
     required this.matteBounds,
     required this.devicePixelRatio,
     required this.settingsRevision,
   });
 
   final ui.Image geometryImage;
+  final ui.Image coordinateImage;
   final Rect matteBounds;
   final double devicePixelRatio;
   final int settingsRevision;
@@ -584,6 +647,7 @@ class _ShaderInputSnapshot {
   bool operator ==(Object other) {
     return other is _ShaderInputSnapshot &&
         other.geometryImage == geometryImage &&
+        other.coordinateImage == coordinateImage &&
         other.matteBounds == matteBounds &&
         other.devicePixelRatio == devicePixelRatio &&
         other.settingsRevision == settingsRevision;
@@ -592,6 +656,7 @@ class _ShaderInputSnapshot {
   @override
   int get hashCode => Object.hash(
     geometryImage,
+    coordinateImage,
     matteBounds,
     devicePixelRatio,
     settingsRevision,
@@ -600,6 +665,7 @@ class _ShaderInputSnapshot {
   @override
   String toString() {
     return '_ShaderInputSnapshot(image: ${identityHashCode(geometryImage)}, '
+        'coordinates: ${identityHashCode(coordinateImage)}, '
         'matteBounds: $matteBounds, dpr: $devicePixelRatio, '
         'settingsRevision: $settingsRevision)';
   }

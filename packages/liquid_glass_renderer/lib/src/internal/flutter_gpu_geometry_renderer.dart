@@ -12,6 +12,10 @@ import 'package:flutter_gpu/gpu.dart' as gpu;
 ///
 /// [gpu.Texture.asImage] returns a lightweight non-owning wrapper — do NOT
 /// dispose it. The underlying texture is owned by this renderer.
+///
+/// [coordinateImage] is a persistent 2×1 RGBA32F texture. ImageFilter.shader
+/// copies float uniforms at creation, but sampler bindings stay live, so
+/// ancestor affine motion is written here instead of into uniforms.
 @internal
 class FlutterGpuGeometryRenderer {
   FlutterGpuGeometryRenderer({
@@ -25,6 +29,7 @@ class FlutterGpuGeometryRenderer {
     _bindUniformLayout(fragmentShader);
     _createVertexBuffer();
     _uniformData = ByteData(_uniformSize);
+    _initCoordinateTexture();
   }
 
   factory FlutterGpuGeometryRenderer.fromAsset(String assetKey) {
@@ -57,6 +62,7 @@ class FlutterGpuGeometryRenderer {
     _vertexBuffer = resources.vertexBuffer;
     _vertexBufferView = resources.vertexBufferView;
     _uniformData = ByteData(_uniformSize);
+    _initCoordinateTexture();
   }
 
   static final Map<String, _SharedGeometryResources> _assetResources = {};
@@ -84,7 +90,9 @@ class FlutterGpuGeometryRenderer {
       );
       _sharedHostBufferBlockLength = blockLength;
     }
-    final timestamp = SchedulerBinding.instance.currentFrameTimeStamp;
+    // This remains defined for direct renderer callers outside handleDrawFrame
+    // while still advancing once per engine frame in production.
+    final timestamp = SchedulerBinding.instance.currentSystemFrameTimeStamp;
     if (_sharedHostBufferFrame != timestamp) {
       _sharedHostBuffer!.reset();
       _sharedHostBufferFrame = timestamp;
@@ -107,6 +115,9 @@ class FlutterGpuGeometryRenderer {
   @visibleForTesting
   int debugRenderCount = 0;
 
+  @visibleForTesting
+  int debugCoordinateUploadCount = 0;
+
   // Uniform slot reflection.
   late final gpu.UniformSlot _uniformSlot;
   late final int _uniformSize;
@@ -123,6 +134,11 @@ class FlutterGpuGeometryRenderer {
   gpu.RenderTarget? _renderTarget;
   int _textureWidth = 0;
   int _textureHeight = 0;
+
+  // Live 2×1 RGBA32F parameter texture sampled by the final image filter.
+  gpu.Texture? _coordinateTexture;
+  ui.Image? _coordinateImage;
+  final ByteData _coordinateData = ByteData(32);
 
   late final gpu.DeviceBuffer _vertexBuffer;
   late final gpu.BufferView _vertexBufferView;
@@ -153,6 +169,70 @@ class FlutterGpuGeometryRenderer {
       offsetInBytes: 0,
       lengthInBytes: _vertexBuffer.sizeInBytes,
     );
+  }
+
+  /// Non-owning view of the persistent filter-to-matte mapping texture.
+  ///
+  /// Created eagerly so it can be snapshotted by ImageFilter.shader.
+  ui.Image? get coordinateImage => _coordinateImage;
+
+  /// Writes the affine mapping from image-filter physical pixels to
+  /// layer-local matte physical pixels.
+  ///
+  /// This is safe during compositing: the host-visible sampler stays bound to
+  /// the already-created native image filter while its contents are updated.
+  void updateCoordinateMapping({
+    required double basisXX,
+    required double basisYX,
+    required double basisXY,
+    required double basisYY,
+    required double originX,
+    required double originY,
+  }) {
+    final floats = _coordinateData.buffer.asFloat32List();
+    if (_coordinateTexture != null &&
+        floats[0] == basisXX &&
+        floats[1] == basisYX &&
+        floats[2] == basisXY &&
+        floats[3] == basisYY &&
+        floats[4] == originX &&
+        floats[5] == originY) {
+      return;
+    }
+    _initCoordinateTexture();
+    floats[0] = basisXX;
+    floats[1] = basisYX;
+    floats[2] = basisXY;
+    floats[3] = basisYY;
+    floats[4] = originX;
+    floats[5] = originY;
+    floats[6] = 0;
+    floats[7] = 0;
+    _coordinateTexture!.overwrite(_coordinateData);
+    assert(() {
+      debugCoordinateUploadCount++;
+      return true;
+    }(), 'Track live coordinate uploads in debug builds.');
+  }
+
+  void _initCoordinateTexture() {
+    if (_coordinateTexture != null) return;
+    _coordinateTexture = gpu.gpuContext.createTexture(
+      gpu.StorageMode.hostVisible,
+      2,
+      1,
+      format: gpu.PixelFormat.r32g32b32a32Float,
+      // ignore: avoid_redundant_argument_values
+      enableRenderTargetUsage: false,
+      coordinateSystem: gpu.TextureCoordinateSystem.uploadFromHost,
+    );
+    if (_coordinateTexture!.isValid != true) {
+      throw StateError(
+        'LiquidGlass requires a host-visible RGBA32F texture for live '
+        'filter coordinates.',
+      );
+    }
+    _coordinateImage = _coordinateTexture!.asImage();
   }
 
   /// Renders geometry to the persistent texture and returns it as a [ui.Image].
@@ -261,8 +341,7 @@ class FlutterGpuGeometryRenderer {
 
     final opticalIndex = _offsetOpticalProps ~/ 4;
     floatData[opticalIndex] = refractiveIndex;
-    floatData[opticalIndex + 1] =
-        defaultTargetPlatform == TargetPlatform.android ? 1 : 0;
+    floatData[opticalIndex + 1] = 0;
     floatData[opticalIndex + 2] = thickness;
     floatData[opticalIndex + 3] = numShapes;
 
@@ -282,6 +361,8 @@ class FlutterGpuGeometryRenderer {
     _texture = null;
     _image = null;
     _renderTarget = null;
+    _coordinateTexture = null;
+    _coordinateImage = null;
   }
 }
 

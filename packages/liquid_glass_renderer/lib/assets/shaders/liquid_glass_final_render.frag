@@ -38,6 +38,7 @@ float uSpecularWrap = uSpecularConfig.w;
 
 uniform sampler2D uBackgroundTexture;
 uniform sampler2D uGeometryTexture;
+uniform sampler2D uCoordinateTexture;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -167,21 +168,23 @@ vec3 applySpecularHighlights(
 }
 
 void main() {
-    // FlutterFragCoord is the BackdropFilter's clip-local space. Geometry is
-    // encoded in the same layer-local space, so ancestor transforms are
-    // compositor-only and this pass only subtracts the matte origin.
+    // FlutterFragCoord is global physical space for an image-filter shader.
+    // Map it into the layer-local physical-pixel matte. The mapping lives in a
+    // sampler because Flutter snapshots scalar uniforms at filter creation.
     vec2 fragCoord = FlutterFragCoord().xy;
     vec2 screenUV = fragCoord / uSize;
     #ifdef IMPELLER_TARGET_OPENGLES
         screenUV.y = 1.0 - screenUV.y;
     #endif
 
-    vec2 geometryUV = (fragCoord - uGeometryOffset) / uGeometrySize;
-    #ifdef IMPELLER_TARGET_OPENGLES
-        // Runtime-effect image samplers use bottom-up UVs on OpenGLES even
-        // after the geometry pass has canonicalized its fragment coordinates.
-        geometryUV.y = 1.0 - geometryUV.y;
-    #endif
+    // Texel centers of the persistent 2×1 nearest-filtered RGBA32F texture.
+    vec4 filterToMatteBasis = texture(uCoordinateTexture, vec2(0.25, 0.5));
+    vec2 filterToMatteOffset = texture(uCoordinateTexture, vec2(0.75, 0.5)).xy;
+    vec2 matteCoord = vec2(
+        dot(filterToMatteBasis.xy, fragCoord),
+        dot(filterToMatteBasis.zw, fragCoord)
+    ) + filterToMatteOffset;
+    vec2 geometryUV = (matteCoord - uGeometryOffset) / uGeometrySize;
 
     if (
         any(lessThan(geometryUV, vec2(0.0))) ||

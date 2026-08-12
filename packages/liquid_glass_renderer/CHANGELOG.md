@@ -1,3 +1,18 @@
+## Unreleased
+
+- Require Flutter `>=3.44.0 <3.45.0` and Flutter GPU for the full Impeller
+  rendering path; use `FakeGlass` when that path is unavailable.
+- Render geometry with Flutter GPU, then apply refraction, lighting, tint, and
+  engine blur in the final image-filter pass.
+- Map image-filter fragment coordinates into layer-local matte coordinates and
+  reuse persistent matte/native-filter resources while an ancestor affine
+  transform moves the complete layer.
+- Let standalone and `LiquidGlass.auto` shapes share a layer sample directly;
+  a dummy `LiquidGlassBlendGroup` is no longer required.
+- Retain cached geometry but release the backdrop filter while effective
+  thickness is zero, avoiding an idle background sample.
+- Limit each `LiquidGlassLayer` to 16 total standalone and grouped shapes.
+
 ## 0.2.0-dev.4
 
 > Note: This release has breaking changes.

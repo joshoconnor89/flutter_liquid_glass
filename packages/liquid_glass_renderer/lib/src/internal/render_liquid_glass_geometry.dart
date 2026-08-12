@@ -12,13 +12,10 @@ enum LiquidGlassGeometryState {
   /// The geometry is up to date and does not need to be updated.
   updated,
 
-  /// The geometry might need to be updated, but could potentially be reused.
+  /// A transform or layout signal requires comparing fresh shape metadata.
   ///
-  /// This happens mainly when all of the geometry itself is unchanged, but all
-  /// of the geometry has been uniformly transformed.
-  ///
-  /// In this case, we can use the existing geometry matte and transform it to
-  /// save GPU cycles.
+  /// If bounds, shape, and shape-to-geometry transforms are unchanged, the
+  /// cached metadata can be reused without another geometry submission.
   mightNeedUpdate,
 
   /// The geometry definitely needs to be updated.
@@ -196,8 +193,9 @@ abstract class RenderLiquidGlassGeometry extends RenderProxyBox {
     required bool insideGlass,
   });
 
-  /// Gathers all shapes and computes them in both layer and screen space
-  /// Returns (layerBounds, shapes, anyShapeChangedInLayer)
+  /// Gathers layer-local bounds and shape transforms.
+  ///
+  /// Returns `(layerBounds, shapes, anyShapeChangedInLayer)`.
   (
     Rect bounds,
     List<ShapeGeometry> geometries,

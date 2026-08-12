@@ -69,32 +69,49 @@ void main() {
   );
 
   testWidgets(
-    'reuses the composed filter when an ancestor transform moves the layer',
+    'reuses filter and matte across ancestor affine transforms',
     (tester) async {
-      Widget movedGlass(Offset offset) => CupertinoApp(
-        home: Transform.translate(
-          offset: offset,
+      Widget transformedGlass(Matrix4 transform) => CupertinoApp(
+        home: Transform(
+          transform: transform,
+          alignment: Alignment.topLeft,
           child: glass(),
         ),
       );
 
-      await tester.pumpWidget(movedGlass(Offset.zero));
+      await tester.pumpWidget(transformedGlass(Matrix4.identity()));
       await tester.pumpAndSettle();
 
       final renderObject = findLayer(tester);
       final firstFilter = renderObject.debugBackdropFilterLayer?.filter;
       expect(firstFilter, isNotNull);
+      final renderer = renderObject.gpuGeometryRenderer!;
+      final initialUploads = renderer.debugCoordinateUploadCount;
+      final initialRenders = renderer.debugRenderCount;
+      final matteBounds = renderObject.debugGeometryMatteBounds;
+      expect(initialUploads, greaterThan(0));
 
-      await tester.pumpWidget(movedGlass(const Offset(12, 8)));
-      // Ancestor translation is compositor-only. The tracking layer sees the
-      // transform change during compositing and must not rebuild the filter.
-      tester.binding.scheduleFrame();
-      await tester.pump();
+      for (final transform in [
+        Matrix4.translationValues(12, 8, 0),
+        Matrix4.identity()
+          ..translateByDouble(30, -10, 0, 1)
+          ..rotateZ(.35)
+          ..scaleByDouble(1.4, .7, 1, 1),
+      ]) {
+        await tester.pumpWidget(transformedGlass(transform));
+        // Ancestor affine motion is compositor-only. The tracking layer
+        // updates the live mapping without rebuilding geometry or the filter.
+        tester.binding.scheduleFrame();
+        await tester.pump();
 
-      expect(
-        renderObject.debugBackdropFilterLayer?.filter,
-        same(firstFilter),
-      );
+        expect(
+          renderObject.debugBackdropFilterLayer?.filter,
+          same(firstFilter),
+        );
+        expect(renderer.debugRenderCount, initialRenders);
+        expect(renderObject.debugGeometryMatteBounds, matteBounds);
+      }
+      expect(renderer.debugCoordinateUploadCount, greaterThan(initialUploads));
     },
     skip: skipProperGlassTests,
   );
@@ -107,8 +124,7 @@ void main() {
 
       final renderObject = findLayer(tester);
       expect(renderObject.debugBackdropFilterLayer, isNotNull);
-      final initialRenders =
-          renderObject.gpuGeometryRenderer!.debugRenderCount;
+      final initialRenders = renderObject.gpuGeometryRenderer!.debugRenderCount;
 
       await tester.pumpWidget(
         glass(settings: const LiquidGlassSettings(visibility: 0)),

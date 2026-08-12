@@ -28,8 +28,10 @@ class LiquidGlassBlendGroup extends StatefulWidget {
   /// The child widget containing liquid glass shapes.
   final Widget child;
 
-  /// Maximum number of shapes supported per layer.
-  static const int maxShapesPerLayer = 16;
+  /// Maximum number of shapes supported across the containing layer.
+  ///
+  /// This includes standalone siblings and shapes in other blend groups.
+  static const int maxShapesPerLayer = LiquidGlassLayer.maxShapesPerLayer;
 
   /// Retrieves the [GlassGroupLink] from the nearest ancestor
   /// [LiquidGlassBlendGroup].

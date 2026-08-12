@@ -6,8 +6,8 @@
 // `uniform vec4 uShapeData[MAX_SHAPES * 3];` *before* the include. The SDF
 // helpers below read that global uniform directly instead of taking it as a
 // function parameter on purpose: passing an array by value makes spirv-cross
-// emit an array copy-initializer (`float param[96] = uShapeData;`) which is
-// rejected by SkSL, so the shaders would fail to compile on the Skia backend.
+// emit a large array copy-initializer (`float param[96] = uShapeData;`) that
+// is not portable across the Flutter GPU shader compiler backends.
 #ifndef MAX_SHAPES
 #define MAX_SHAPES 16
 #endif

@@ -4,14 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Flutter monorepo for implementing liquid glass/frosted glass effects in Flutter applications. The project uses Melos for managing multiple packages and requires Impeller (Flutter's new rendering engine) - Skia is not supported.
+This is a Flutter monorepo for implementing liquid glass/frosted glass effects in Flutter applications. The project uses Melos for managing multiple packages. Full refraction requires Impeller and Flutter GPU; Skia uses the `FakeGlass` fallback.
 
 **Packages:**
 - `liquid_glass_renderer`: Core package for rendering liquid glass effects with custom shaders
 - `apple_liquid_glass`: WIP wrapper that currently just re-exports `liquid_glass_renderer`
 
 **Platform Support:**
-- Supported: macOS, iOS, Android (Impeller only)
+- Supported: macOS, iOS, Android (full effect on Impeller)
 - Not supported: Web, Windows, Linux
 
 ## Common Commands
@@ -39,7 +39,7 @@ melos run analyze
 
 ### Testing
 ```bash
-# Run all tests (requires --enable-impeller flag)
+# Run all tests (requires Impeller and Flutter GPU)
 melos run test
 
 # Run tests for specific packages
@@ -67,7 +67,7 @@ melos version
 ### Running the Example App
 ```bash
 cd packages/liquid_glass_renderer/example
-flutter run --enable-impeller
+flutter run --enable-impeller --enable-flutter-gpu
 ```
 
 ## Architecture
@@ -76,24 +76,24 @@ flutter run --enable-impeller
 
 The liquid glass effect works by capturing and distorting background pixels through a multi-stage rendering pipeline:
 
-1. **LiquidGlassLayer** (`lib/src/rendering/liquid_glass_layer.dart`): Container widget that manages rendering context for all glass effects within it. Creates textures covering its entire area.
+1. **LiquidGlassLayer** (`lib/src/rendering/liquid_glass_layer.dart`): Container widget and backdrop sample for all registered glass effects. Standalone shapes share this sample directly; no dummy blend group is required.
 
 2. **LiquidGlass** (`lib/src/liquid_glass.dart`): Individual glass shapes that must be inside a LiquidGlassLayer. Can be standalone or grouped for blending.
 
-3. **LiquidGlassBlendGroup** (`lib/src/liquid_glass_blend_group.dart`): Groups multiple `LiquidGlass.grouped()` shapes to blend them together seamlessly (max 16 shapes).
+3. **LiquidGlassBlendGroup** (`lib/src/liquid_glass_blend_group.dart`): Groups multiple `LiquidGlass.grouped()` shapes to blend them together seamlessly. The 16-shape limit applies across the containing layer, including standalone siblings.
 
-4. **Geometry Rendering** (`lib/src/internal/render_liquid_glass_geometry.dart`): Renders glass shape geometry into textures for shader processing. Caches geometry to avoid re-rendering on every frame.
+4. **Geometry Rendering** (`lib/src/internal/render_liquid_glass_geometry.dart`): Packs layer-local shape metadata for the Flutter GPU geometry pass. Matte textures grow in 64-physical-pixel buckets and retain their high-water allocation so static geometry can be reused.
 
 5. **Shader Pipeline** (`lib/src/shaders.dart` and `lib/assets/shaders/`):
-   - `gpu/geometry_fragment.glsl`: Renders transformed and blended geometry
-   - `liquid_glass_filter.frag`: Applies glass effects (refraction, blur)
-   - `liquid_glass_final_render.frag`: Final composition
+   - `gpu/geometry_fragment.glsl`: Renders transformed and blended layer-local geometry with Flutter GPU
+   - `liquid_glass_final_render.frag`: Maps image-filter fragment coordinates into the matte, then applies refraction, lighting, tint, and final composition; blur is composed as an engine image filter
+   - Ancestor translation, scale, and rotation update the live coordinate mapping while reusing the matte and native filter. Motion or resizing of a shape relative to its layer rebuilds geometry.
 
 ### Key Components
 
 - **Shapes** (`lib/src/liquid_shape.dart`): Defines glass shape types (RoundedSuperellipse, Oval, RoundedRectangle)
 - **Settings** (`lib/src/liquid_glass_settings.dart`): Configures glass appearance (thickness, blur, color, lighting)
-- **FakeGlass** (`lib/src/fake_glass.dart`): Lightweight alternative using backdrop filters instead of shaders
+- **FakeGlass** (`lib/src/fake_glass.dart`): Lightweight fallback using backdrop blur plus a color/inner-bleed shader, without Flutter GPU geometry or refraction
 - **GlassGlow** (`lib/src/glass_glow.dart`): Touch-responsive glow effects
 - **LiquidStretch** (`lib/src/stretch.dart`): Squash and stretch animations
 
@@ -103,7 +103,7 @@ The package aggressively caches geometry in textures to minimize GPU work. Howev
 
 **When working on performance:**
 - Minimize LiquidGlassLayer and LiquidGlassBlendGroup pixel coverage
-- Limit number of blended shapes (each adds computational load)
+- Keep the layer-wide total at or below 16 standalone and grouped shapes
 - Cache static geometry - re-rendering on every frame is expensive
 - Moving any shape in a LiquidGlassBlendGroup forces all shapes to re-render
 
@@ -121,7 +121,8 @@ Golden tests verify visual output and are tagged with `golden` in `dart_test.yam
 - On PRs labeled with "goldens"
 - On macOS-15 runners (see `.github/workflows/main.yaml`)
 
-All tests must use the `--enable-impeller` flag since Skia is not supported.
+Full-render and golden tests use `--enable-impeller` and
+`--enable-flutter-gpu`; fallback tests also cover `FakeGlass` behavior.
 
 ### Test Structure
 - Tests are in `packages/*/test/` directories

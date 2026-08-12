@@ -58,6 +58,113 @@ void main() {
       },
     );
 
+    testWidgets(
+      'allows exactly 16 shapes across standalone glass and blend groups',
+      (tester) async {
+        Widget shape({required bool grouped}) {
+          const child = SizedBox.square(dimension: 12);
+          return grouped
+              ? const LiquidGlass.grouped(
+                  shape: LiquidOval(),
+                  child: child,
+                )
+              : const LiquidGlass(shape: LiquidOval(), child: child);
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: LiquidGlassLayer(
+              child: Column(
+                children: [
+                  Wrap(
+                    children: [
+                      for (var i = 0; i < 8; i++) shape(grouped: false),
+                    ],
+                  ),
+                  LiquidGlassBlendGroup(
+                    child: Wrap(
+                      children: [
+                        for (var i = 0; i < 4; i++) shape(grouped: true),
+                      ],
+                    ),
+                  ),
+                  LiquidGlassBlendGroup(
+                    child: Wrap(
+                      children: [
+                        for (var i = 0; i < 4; i++) shape(grouped: true),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+      },
+      skip: expectFlutterGpuFallback,
+    );
+
+    testWidgets(
+      'reports 17 mixed shapes across multiple groups on one layer',
+      (tester) async {
+        Widget shape({required bool grouped}) {
+          const child = SizedBox.square(dimension: 12);
+          return grouped
+              ? const LiquidGlass.grouped(
+                  shape: LiquidOval(),
+                  child: child,
+                )
+              : const LiquidGlass(shape: LiquidOval(), child: child);
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: LiquidGlassLayer(
+              child: Column(
+                children: [
+                  Wrap(
+                    children: [
+                      for (var i = 0; i < 8; i++) shape(grouped: false),
+                    ],
+                  ),
+                  LiquidGlassBlendGroup(
+                    child: Wrap(
+                      children: [
+                        for (var i = 0; i < 4; i++) shape(grouped: true),
+                      ],
+                    ),
+                  ),
+                  LiquidGlassBlendGroup(
+                    child: Wrap(
+                      children: [
+                        for (var i = 0; i < 5; i++) shape(grouped: true),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(
+          tester.takeException(),
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('16 shapes per LiquidGlassLayer'),
+          ),
+        );
+      },
+      skip: expectFlutterGpuFallback,
+    );
+
     test('can be used', () async {
       expect(
         const LiquidGlass(shape: LiquidOval(), child: SizedBox()),

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 void main() {
-  group('LiquidGlass.autoLayer', () {
+  group('LiquidGlass.auto', () {
     test('can be constructed', () {
       expect(
         const LiquidGlass.auto(shape: LiquidOval(), child: SizedBox()),
@@ -24,14 +24,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The .autoLayer constructor should NOT create its own LiquidGlassLayer
+      // The .auto constructor should NOT create its own LiquidGlassLayer
       // since a parent one already exists. We expect exactly one
       // LiquidGlassLayer in the tree (the one we wrapped it with).
       expect(find.byType(LiquidGlassLayer), findsOneWidget);
     });
 
-    testWidgets('creates own layer when no parent layer exists',
-        (tester) async {
+    testWidgets('creates own layer when no parent layer exists', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         const CupertinoApp(
           home: LiquidGlass.auto(
@@ -42,13 +43,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The .autoLayer constructor should create its own LiquidGlassLayer since
+      // The .auto constructor should create its own LiquidGlassLayer since
       // there is no parent layer in the tree.
       expect(find.byType(LiquidGlassLayer), findsOneWidget);
     });
 
-    testWidgets('falls back to FakeGlass when parent layer uses fake',
-        (tester) async {
+    testWidgets('falls back to FakeGlass when parent layer uses fake', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         const CupertinoApp(
           home: LiquidGlassLayer(
@@ -68,8 +70,9 @@ void main() {
       expect(find.byType(LiquidGlassLayer), findsOneWidget);
     });
 
-    testWidgets('creates own FakeGlass when no parent and fake is true',
-        (tester) async {
+    testWidgets('creates own FakeGlass when no parent and fake is true', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         const CupertinoApp(
           home: LiquidGlass.auto(

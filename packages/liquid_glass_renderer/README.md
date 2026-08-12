@@ -12,7 +12,8 @@
 > 
 > **Before deploying to production:**
 > - **Take a look at the [Limitations](#limitations) and [Performance](#-a-word-on-performance) sections** before even thinking about using this package in production.
-> - **Make sure your App is built on Impeller**. Skia is unsupported for now
+> - **Enable Impeller and Flutter GPU for full refraction.** Skia uses the
+>   `FakeGlass` fallback instead.
 > - **Test thoroughly on your target devices**, especially lower-end and mid-range devices
 > - **Monitor performance metrics** (memory usage, frame rates, power consumption, jank)
 > - **Use `FakeGlass` strategically**: Swap out `LiquidGlass` widgets with `FakeGlass` when they're not highly visible, off-screen, or have low visual impact
@@ -39,12 +40,20 @@ A Flutter package for creating a stunning "liquid glass" or "frosted glass" effe
 
 ## Installation
 
-**In order to start using Flutter Liquid Glass you must have the [Flutter SDK][flutter_install_link] installed on your machine.**
+This release requires Flutter `>=3.44.0 <3.45.0`. Full liquid-glass rendering
+uses Impeller and Flutter GPU and supports Android, iOS, and macOS. Web,
+Windows, and Linux are not supported.
 
 Install via `flutter pub add`:
 
 ```sh
 flutter pub add liquid_glass_renderer
+```
+
+Run the full effect with Impeller and Flutter GPU enabled:
+
+```sh
+flutter run --enable-impeller --enable-flutter-gpu
 ```
 
 And import it in your Dart code:
@@ -85,9 +94,10 @@ This package provides several widgets to create the glass effect:
 
 | Widget                    | Use Case                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
-| `LiquidGlassLayer`        | Container for all liquid glass effects. Required parent for `LiquidGlass` widgets.         |
-| `LiquidGlass`             | Creates a single glass shape. Must be inside a `LiquidGlassLayer`.                         |
+| `LiquidGlassLayer`        | Container and shared backdrop sample for liquid glass effects.                            |
+| `LiquidGlass`             | Creates a single glass shape. The default constructor requires a parent layer.            |
 | `LiquidGlass.auto`        | Automatically uses a parent `LiquidGlassLayer` if available, or creates its own.           |
+| `LiquidGlass.withOwnLayer`| Creates one shape and its own layer for separate settings or glass-on-glass.               |
 | `LiquidGlassBlendGroup`   | Groups multiple `LiquidGlass.grouped` shapes to blend them together seamlessly.            |
 | `FakeGlass`               | Lightweight glass appearance without refraction. Better performance, less visual fidelity. |
 | `GlassGlow`               | Add touch-responsive glow effects to glass surfaces.                                       |
@@ -99,7 +109,7 @@ As this is a pre-release, there are a few things to keep in mind:
 
 - **Full refraction requires Impeller and Flutter GPU.** On Skia, or when Flutter GPU is unavailable, `LiquidGlassLayer` automatically renders its `FakeGlass` fallback and logs that decision in debug builds.
 - **Animated geometry is still expensive.** Geometry textures are retained and reused to avoid allocation spikes, but changing shape size or relative position requires another Flutter-GPU geometry pass.
-- **Maximum of 16 shapes** can be blended in a `LiquidGlassBlendGroup`, and performance will degrade significantly with the more shapes you add in the same group.
+- **Maximum of 16 shapes per `LiquidGlassLayer`.** The limit includes standalone shapes and every blend group registered on that layer.
 
 
 ### 🚨 A word on Performance
@@ -115,8 +125,8 @@ To ensure the best performance when using liquid glass effects, consider the fol
 - **Place a layer around chrome.** `LiquidGlass.auto` joins a parent layer when one exists. A tab bar or toolbar should wrap its items in one `LiquidGlassLayer` so they share that sample. Without a parent, each `auto` widget creates its own layer.
 - **Use `LiquidGlassBlendGroup` only when shapes should morph into each other.** Standalone shapes on the same layer do not blend and do not allocate extra filters.
 - **Do not split sparse shapes into many layers.** Sparse shapes in one layer cost about the same as a tight group. Extra layers each allocate their own filter state.
-- **Limit the number of blended shapes**: Each additional shape in a `LiquidGlassBlendGroup` increases the computational load. Try to keep the number of blended shapes low (maximum 16).
-- **Limit geometry animations**: Static geometry is cached. Moving an entire `LiquidGlassLayer` as one unit reuses its matte, but moving or resizing shapes relative to their layer forces geometry to be rendered again. In a `LiquidGlassBlendGroup`, moving one shape rebuilds the group.
+- **Limit the number of shapes per layer**: Each layer supports at most 16 total shapes across standalone glass and blend groups.
+- **Limit geometry animations**: Static geometry is cached. Translation, scale, and rotation of an entire `LiquidGlassLayer` update a live coordinate mapping and reuse its matte and native filter. Moving or resizing shapes relative to their layer forces geometry to be rendered again. In a `LiquidGlassBlendGroup`, moving one shape rebuilds the group.
 - **Share backdrop captures for non-overlapping independent layers**: Wrap related layers in a Flutter `BackdropGroup` and set `useBackdropGroup: true`, or supply an explicit `BackdropKey`. This shares the capture, not per-layer filter state, and is separate from `LiquidGlassBlendGroup`.
 
 ---
@@ -281,8 +291,8 @@ LiquidGlassLayer(
 Here's a breakdown of the key settings:
 
 -   `glassColor`: The color tint of the glass. The alpha channel controls the intensity.
--   `thickness`: How much the glass refracts the background (higher = more distortion).
--   `blur`: Background blur strength (0 = no blur).
+-   `thickness`: Controls geometry displacement/refraction and related edge effects. At an effective thickness of zero, real glass retains its cached matte but drops the backdrop filter so it does not sample the background while idle.
+-   `blur`: Background blur strength, composed as an engine image filter (0 = no blur).
 -   `refractiveIndex`: The refractive index of the glass material (1.0 = no refraction, ~1.5 = realistic glass).
 -   `lightAngle`, `lightIntensity`: Control the direction and brightness of the virtual light source, creating highlights.
 -   `ambientStrength`: The intensity of ambient light on the glass.
@@ -351,7 +361,10 @@ The `child` of a `LiquidGlass` widget can be rendered either "inside" the glass 
 
 You can add shadows to any `LiquidGlass` widget using the `shadows` parameter. Shadows are rendered using optimized canvas primitives (e.g. `drawRRect`, `drawOval`) matched to the glass shape, rather than rasterizing an arbitrary `Path` with a blur `MaskFilter`, so they remain performant.
 
-For best results, use `BlurStyle.outer` and avoid offsets. This keeps the shadow evenly distributed around the glass edge, which looks most natural with glass effects. A combination of a tight, subtle shadow and a softer, wider one works well:
+Glass shadows are always painted with outer-equivalent behavior;
+`BoxShadow.blurStyle` is currently ignored. A nonzero offset uses a cutout so
+the shadow stack does not bleed through the translucent glass body. A
+combination of a tight, subtle shadow and a softer, wider one works well:
 
 ```dart
 LiquidGlass(
@@ -359,13 +372,11 @@ LiquidGlass(
   shadows: const [
     // Tight, subtle edge shadow
     BoxShadow(
-      blurStyle: BlurStyle.outer,
       color: Color.from(alpha: 0.05, red: 0, green: 0, blue: 0),
       blurRadius: 2,
     ),
     // Softer, wider ambient shadow
     BoxShadow(
-      blurStyle: BlurStyle.outer,
       color: Color.from(alpha: 0.1, red: 0, green: 0, blue: 0),
       blurRadius: 30,
     ),
@@ -378,7 +389,11 @@ Shadows work with all `LiquidGlass` constructors (`.grouped()`, `.withOwnLayer()
 
 ### `FakeGlass`: Lightweight Glass Alternative
 
-For scenarios where performance is critical or you need a glass-like appearance without the computational cost of refraction, use `FakeGlass`. It provides a similar visual effect using backdrop filters instead of shaders.
+For scenarios where performance is critical or full refraction is unavailable,
+use `FakeGlass`. It combines backdrop blur with a lightweight color and
+inner-bleed shader, without the Flutter GPU geometry/refraction pass. This is
+also the automatic fallback used by `LiquidGlassLayer` on Skia or when Flutter
+GPU cannot be initialized.
 
 ```dart
 FakeGlass(
@@ -410,7 +425,9 @@ LiquidGlassLayer(
 )
 ```
 
-**Note:** `FakeGlass` does not support `thickness` or `refractiveIndex` properties since it doesn't perform actual refraction.
+**Note:** `FakeGlass` does not refract, so `refractiveIndex` and
+`chromaticAberration` have no effect. `thickness` controls only the width of
+its approximate inner light bleed.
 
 ### `GlassGlow`: Interactive Touch Effects
 

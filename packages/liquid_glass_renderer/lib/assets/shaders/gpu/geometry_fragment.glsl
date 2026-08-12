@@ -30,8 +30,6 @@ float uRefractiveIndex = uOpticalProps.x;
 out vec4 fragColor;
 
 void main() {
-    // Keep raster coordinates explicit here; the renderer supplies the
-    // backend-origin correction through uOpticalProps.y.
     vec2 localFragCoord = gl_FragCoord.xy;
     if (uOpticalProps.y > 0.5) {
         localFragCoord.y = uTextureSize.y - localFragCoord.y;

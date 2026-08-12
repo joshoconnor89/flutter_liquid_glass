@@ -80,6 +80,10 @@ class LiquidGlassLayer extends StatefulWidget {
     super.key,
   });
 
+  /// Maximum number of shapes rendered by one layer across standalone glass
+  /// widgets and all blend groups.
+  static const int maxShapesPerLayer = 16;
+
   /// The subtree in which you should include at least one [LiquidGlass] widget.
   ///
   /// The [LiquidGlassLayer] will automatically register all [LiquidGlass]
@@ -303,11 +307,15 @@ class RenderLiquidGlassLayer extends LiquidGlassRenderObject
   Matrix4 get matteTransform => Matrix4.identity();
 
   @override
+  Matrix4 get shaderCoordinateTransform => getTransformTo(null);
+
+  @override
   void onTransformChanged() {
-    // Geometry and FlutterFragCoord share this layer's clip space, so ancestor
-    // motion is compositor-only. Do not cross the repaint boundary or rebuild
-    // the native image filter after the first paint.
-    if (hasReusableGeometry) {
+    // FlutterFragCoord is global physical space while geometry remains
+    // layer-local. Update the live mapping sampler without crossing this
+    // repaint boundary or recreating the native image filter.
+    if (hasLiveCoordinateMapping) {
+      syncCoordinateMapping();
       return;
     }
     markNeedsPaint();
