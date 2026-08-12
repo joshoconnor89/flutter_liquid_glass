@@ -121,36 +121,47 @@ class GlassGlowLayer extends StatefulWidget {
 @internal
 class GlassGlowLayerState extends State<GlassGlowLayer>
     with TickerProviderStateMixin {
-  late final _offsetController = MotionController<Offset>(
-    vsync: this,
-    converter: const OffsetMotionConverter(),
-    initialValue: Offset.zero,
-    motion: const Motion.smoothSpring(
-      duration: Duration(seconds: 1),
-      snapToEnd: true,
-    ),
-  );
-
-  late final _alphaController = BoundedSingleMotionController(
-    vsync: this,
-    motion: const Motion.smoothSpring(snapToEnd: true),
-  );
-
-  late final _radiusController = SingleMotionController(
-    vsync: this,
-    motion: const Motion.smoothSpring(snapToEnd: true),
-    initialValue: 10,
-  );
+  MotionController<Offset>? _offsetController;
+  BoundedSingleMotionController? _alphaController;
+  SingleMotionController? _radiusController;
+  Listenable? _animation;
 
   bool _dragging = false;
   double _baseRadius = 0;
   Color _baseColor = const Color.fromARGB(0, 0, 0, 0);
 
+  void _ensureControllers() {
+    if (_offsetController != null) return;
+    _offsetController = MotionController<Offset>(
+      vsync: this,
+      converter: const OffsetMotionConverter(),
+      initialValue: Offset.zero,
+      motion: const Motion.smoothSpring(
+        duration: Duration(seconds: 1),
+        snapToEnd: true,
+      ),
+    );
+    _alphaController = BoundedSingleMotionController(
+      vsync: this,
+      motion: const Motion.smoothSpring(snapToEnd: true),
+    );
+    _radiusController = SingleMotionController(
+      vsync: this,
+      motion: const Motion.smoothSpring(snapToEnd: true),
+      initialValue: 10,
+    );
+    _animation = Listenable.merge([
+      _offsetController!,
+      _alphaController!,
+      _radiusController!,
+    ]);
+  }
+
   @override
   void dispose() {
-    _offsetController.dispose();
-    _alphaController.dispose();
-    _radiusController.dispose();
+    _offsetController?.dispose();
+    _alphaController?.dispose();
+    _radiusController?.dispose();
     super.dispose();
   }
 
@@ -159,6 +170,7 @@ class GlassGlowLayerState extends State<GlassGlowLayer>
     required double radius,
     required Color color,
   }) {
+    _ensureControllers();
     setState(() {
       _baseRadius = radius;
       _baseColor = color;
@@ -166,40 +178,45 @@ class GlassGlowLayerState extends State<GlassGlowLayer>
 
     if (!_dragging) {
       _dragging = true;
-      _radiusController.motion = _alphaController.motion =
+      _radiusController!.motion = _alphaController!.motion =
           const Motion.interactiveSpring(snapToEnd: true);
-      _radiusController.animateTo(1, from: 0);
-      _alphaController.animateTo(1, from: 0);
+      _radiusController!.animateTo(1, from: 0);
+      _alphaController!.animateTo(1, from: 0);
     }
 
-    _offsetController.value = offset;
+    _offsetController!.value = offset;
   }
 
   void removeTouch() {
     if (!_dragging) return;
-    _radiusController.motion = _alphaController.motion =
+    _radiusController!.motion = _alphaController!.motion =
         const Motion.smoothSpring(snapToEnd: true);
     _dragging = false;
-    _offsetController.animateTo(Offset.zero);
-    _radiusController.animateTo(10);
-    _alphaController.animateTo(0);
+    _offsetController!.animateTo(Offset.zero);
+    _radiusController!.animateTo(10);
+    _alphaController!.animateTo(0);
   }
 
   @override
   Widget build(BuildContext context) {
+    final animation = _animation;
+    if (animation == null) {
+      return _RenderGlassGlowLayerWidget(
+        glowRadius: 0,
+        glowColor: const Color.fromARGB(0, 0, 0, 0),
+        glowOffset: Offset.zero,
+        child: widget.child,
+      );
+    }
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        _offsetController,
-        _alphaController,
-        _radiusController,
-      ]),
+      listenable: animation,
       builder: (context, child) {
         return _RenderGlassGlowLayerWidget(
-          glowRadius: _baseRadius * _radiusController.value,
+          glowRadius: _baseRadius * _radiusController!.value,
           glowColor: _baseColor.withValues(
-            alpha: _baseColor.a * _alphaController.value,
+            alpha: _baseColor.a * _alphaController!.value,
           ),
-          glowOffset: _offsetController.value,
+          glowOffset: _offsetController!.value,
           child: child,
         );
       },
