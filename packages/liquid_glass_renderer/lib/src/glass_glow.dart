@@ -132,7 +132,7 @@ class GlassGlowLayerState extends State<GlassGlowLayer>
 
   void _ensureControllers() {
     if (_offsetController != null) return;
-    _offsetController = MotionController<Offset>(
+    final offsetController = _offsetController = MotionController<Offset>(
       vsync: this,
       converter: const OffsetMotionConverter(),
       initialValue: Offset.zero,
@@ -141,19 +141,19 @@ class GlassGlowLayerState extends State<GlassGlowLayer>
         snapToEnd: true,
       ),
     );
-    _alphaController = BoundedSingleMotionController(
+    final alphaController = _alphaController = BoundedSingleMotionController(
       vsync: this,
       motion: const Motion.smoothSpring(snapToEnd: true),
     );
-    _radiusController = SingleMotionController(
+    final radiusController = _radiusController = SingleMotionController(
       vsync: this,
       motion: const Motion.smoothSpring(snapToEnd: true),
       initialValue: 10,
     );
     _animation = Listenable.merge([
-      _offsetController!,
-      _alphaController!,
-      _radiusController!,
+      offsetController,
+      alphaController,
+      radiusController,
     ]);
   }
 
