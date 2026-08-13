@@ -38,9 +38,10 @@ class FlutterGpuGeometryRenderer {
     _createVertexBuffer();
   }
 
-  factory FlutterGpuGeometryRenderer.fromAsset(String assetKey) {
-    final resources = _assetResources.putIfAbsent(assetKey, () {
-      final library = gpu.ShaderLibrary.fromAsset(assetKey);
+  static Future<FlutterGpuGeometryRenderer> fromAsset(String assetKey) async {
+    var resources = _assetResources[assetKey];
+    if (resources == null) {
+      final library = await gpu.ShaderLibrary.fromAsset(assetKey);
       final vertexShader = library?['GeometryVertex'];
       final fragmentShader = library?['GeometryFragment'];
       if (vertexShader == null || fragmentShader == null) {
@@ -49,11 +50,16 @@ class FlutterGpuGeometryRenderer {
           'enable Flutter GPU for the target platform.',
         );
       }
-      return _SharedGeometryResources(
-        vertexShader: vertexShader,
-        fragmentShader: fragmentShader,
+      // Re-check the cache: another concurrent load may have won the race
+      // while this one awaited the shader library.
+      resources = _assetResources.putIfAbsent(
+        assetKey,
+        () => _SharedGeometryResources(
+          vertexShader: vertexShader,
+          fragmentShader: fragmentShader,
+        ),
       );
-    });
+    }
     return FlutterGpuGeometryRenderer._fromShared(resources);
   }
 
@@ -195,9 +201,8 @@ class FlutterGpuGeometryRenderer {
           offsetInBytes: 0,
           lengthInBytes: _vertexBuffer.sizeInBytes,
         ),
-        4,
       )
-      ..draw();
+      ..draw(4);
     commandBuffer.submit();
 
     return (image: _image!, width: allocatedWidth, height: allocatedHeight);

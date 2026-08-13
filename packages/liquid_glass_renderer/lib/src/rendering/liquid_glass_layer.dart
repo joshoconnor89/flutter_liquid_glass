@@ -144,13 +144,13 @@ class _LiquidGlassLayerState extends State<LiquidGlassLayer>
   void _scheduleGpuGeometryRendererInitialization() {
     if (_triedGpuGeometryRenderer || _gpuInitializationScheduled) return;
     _gpuInitializationScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       _gpuInitializationScheduled = false;
       if (!mounted || widget.fake || _triedGpuGeometryRenderer) return;
 
       _triedGpuGeometryRenderer = true;
       try {
-        _gpuGeometryRenderer = FlutterGpuGeometryRenderer.fromAsset(
+        _gpuGeometryRenderer = await FlutterGpuGeometryRenderer.fromAsset(
           ShaderKeys.gpuGeometryShaderBundle,
         );
       } on Object catch (error) {
